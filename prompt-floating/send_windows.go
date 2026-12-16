@@ -19,6 +19,7 @@ var (
 	procForeground  = user32.NewProc("GetForegroundWindow")
 	procShowWindow  = user32.NewProc("ShowWindow")
 	procSendInput   = user32.NewProc("SendInput")
+	procKeyState    = user32.NewProc("GetAsyncKeyState")
 	procGetAncestor = user32.NewProc("GetAncestor")
 )
 
@@ -28,7 +29,7 @@ const gaRoot = 2
 const (
 	vkControl    = 0x11
 	vkV          = 0x56
-	vkReturn     = 0x0D
+	vkAlt        = 0x12
 	vkShift      = 0x10
 	vkInsert     = 0x2D
 	extendedFlag = 1
@@ -115,12 +116,23 @@ func keys(evs ...keyInput) error {
 	return nil
 }
 
-// pressEnter 向前台窗口发送回车
-func pressEnter() error {
-	return keys(
-		keyInput{typ: inputKeyboard, vk: vkReturn},
-		keyInput{typ: inputKeyboard, vk: vkReturn, flags: keyupFlag},
-	)
+func enterKeys() []keyInput {
+	const scanCodeFlag = 0x0008
+	const mainEnter = 0x1C
+	return []keyInput{
+		{typ: inputKeyboard, scan: mainEnter, flags: scanCodeFlag},
+		{typ: inputKeyboard, scan: mainEnter, flags: scanCodeFlag | keyupFlag},
+	}
+}
+
+func modifierDown() bool {
+	for _, vk := range [...]uintptr{vkShift, vkControl, vkAlt} {
+		state, _, _ := procKeyState.Call(vk)
+		if state&0x8000 != 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // sendToAgent 把内容投递到目标窗口
@@ -150,11 +162,15 @@ func sendToAgent(content string, st Settings, self uintptr) (string, error) {
 		return "", err
 	}
 	if st.Mode == "send" {
-		time.Sleep(100 * time.Millisecond)
+		// 给终端留出处理粘贴的时间，避免回车被当成粘贴内容中的换行。
+		time.Sleep(650 * time.Millisecond)
+		if modifierDown() {
+			return "", errors.New("修饰键仍按下，已粘贴但未发送回车")
+		}
 		if fg, _, _ := procForeground.Call(); topLevel(fg) != hwnd {
 			return "", errors.New("目标窗口已切换，未发送回车")
 		}
-		return method, pressEnter()
+		return method, keys(enterKeys()...)
 	}
 	return method, nil
 }

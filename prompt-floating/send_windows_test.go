@@ -12,6 +12,19 @@ func TestInputLayout(t *testing.T) {
 	}
 }
 
+func TestMainEnter(t *testing.T) {
+	events := enterKeys()
+	if len(events) != 2 {
+		t.Fatal(events)
+	}
+	for i, flags := range []uint32{0x08, 0x0A} {
+		ev := events[i]
+		if ev.typ != inputKeyboard || ev.scan != 0x1C || ev.vk != 0 || ev.flags != flags {
+			t.Fatal(events)
+		}
+	}
+}
+
 func TestPasteKeys(t *testing.T) {
 	for _, c := range []struct {
 		mode   string
