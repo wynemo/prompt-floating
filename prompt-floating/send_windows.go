@@ -163,7 +163,7 @@ func sendToAgent(content string, st Settings, self uintptr) (string, error) {
 	}
 	if st.Mode == "send" {
 		// 给终端留出处理粘贴的时间，避免回车被当成粘贴内容中的换行。
-		time.Sleep(650 * time.Millisecond)
+		time.Sleep(time.Duration(st.EnterDelayMs) * time.Millisecond)
 		if modifierDown() {
 			return "", errors.New("修饰键仍按下，已粘贴但未发送回车")
 		}

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -30,6 +31,7 @@ type App struct {
 	status       *ui.Signal[string]
 	// 设置项：mode 是 Segmented 的下标，0 = 仅填入，1 = 直接发送
 	paste    *ui.Signal[int]
+	delay    *ui.Signal[string]
 	mode     *ui.Signal[int]
 	settings *ui.Signal[string]
 }
@@ -46,6 +48,7 @@ func main() {
 		content:      ui.NewSignal(""),
 		status:       ui.NewSignal(""),
 		paste:        ui.NewSignal(pasteIndex(st.Paste)),
+		delay:        ui.NewSignal(strconv.Itoa(st.EnterDelayMs)),
 		mode:         ui.NewSignal(modeIndex(st.Mode)),
 		settings:     ui.NewSignal(""),
 	}
@@ -127,7 +130,8 @@ func (a *App) view() {
 			ui.Segmented(a.mode, "仅填入输入框", "直接发送").FillEqually()
 			ui.Text("粘贴快捷键").Style(s.FontSize(12))
 			ui.Segmented(a.paste, "Shift+Insert", "Ctrl+V").FillEqually()
-			ui.Text("发送给点击本窗口之前所在的那个窗口").Style(s.FontSize(12))
+			ui.Text(fmt.Sprintf("直接发送时的回车延迟（毫秒，默认 %d）", defaultEnterDelayMs)).Style(s.FontSize(12))
+			ui.TextInput(a.delay).Placeholder("0 表示不等待")
 			ui.Text(a.settings).Style(s.FontSize(12))
 			ui.Row().Children(func() {
 				ui.Button("取消").OnClick(func() { a.settingsOpen.Set(false) })
@@ -166,14 +170,24 @@ func (a *App) duplicate(p Prompt) {
 }
 
 func (a *App) openSettings() {
+	st := store.LoadSettings()
+	a.delay.Set(strconv.Itoa(st.EnterDelayMs))
+	a.mode.Set(modeIndex(st.Mode))
+	a.paste.Set(pasteIndex(st.Paste))
 	a.settings.Set("")
 	a.settingsOpen.Set(true)
 }
 
 func (a *App) saveSettings() {
+	delay, err := strconv.Atoi(strings.TrimSpace(a.delay.Get()))
+	if err != nil || delay < 0 || delay > maxEnterDelayMs {
+		a.settings.Set(fmt.Sprintf("请输入 0 到 %d 之间的整数", maxEnterDelayMs))
+		return
+	}
 	st := Settings{
-		Paste: pasteOptions[a.paste.Get()],
-		Mode:  modeValue(a.mode.Get()),
+		EnterDelayMs: delay,
+		Paste:        pasteOptions[a.paste.Get()],
+		Mode:         modeValue(a.mode.Get()),
 	}
 	if err := store.SaveSettings(st); err != nil {
 		a.settings.Set("保存失败：" + err.Error())

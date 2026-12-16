@@ -16,9 +16,13 @@ type Prompt struct {
 }
 
 // Settings 应用设置
+const defaultEnterDelayMs = 650
+const maxEnterDelayMs = 5000
+
 type Settings struct {
-	Paste string `json:"paste,omitempty"`
-	Mode  string `json:"mode"` // fill = 仅填入 | send = 直接发送
+	EnterDelayMs int    `json:"enterDelayMs"`
+	Paste        string `json:"paste,omitempty"`
+	Mode         string `json:"mode"` // fill = 仅填入 | send = 直接发送
 }
 
 // Store 负责配置的持久化（JSON 文件，自动保存）
@@ -42,7 +46,7 @@ func newStore() *Store {
 
 // LoadSettings 读取设置；文件不存在时返回默认值
 func (s *Store) LoadSettings() Settings {
-	def := Settings{Mode: "fill"}
+	def := Settings{Mode: "fill", EnterDelayMs: defaultEnterDelayMs}
 	data, err := os.ReadFile(s.file)
 	if err != nil {
 		return def
@@ -50,8 +54,12 @@ func (s *Store) LoadSettings() Settings {
 	var all struct {
 		Settings Settings `json:"settings"`
 	}
+	all.Settings = def
 	if err := json.Unmarshal(data, &all); err != nil || all.Settings.Mode == "" {
 		return def
+	}
+	if all.Settings.EnterDelayMs < 0 || all.Settings.EnterDelayMs > maxEnterDelayMs {
+		all.Settings.EnterDelayMs = defaultEnterDelayMs
 	}
 	return all.Settings
 }
