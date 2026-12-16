@@ -1,0 +1,13 @@
+# 编译产物
+*.exe
+*.exe~
+*.syso
+
+# Go
+/build/
+/.mygo/
+mygo_windows_*.syso
+
+# 系统
+.DS_Store
+Thumbs.db
