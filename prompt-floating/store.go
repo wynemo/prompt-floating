@@ -17,7 +17,8 @@ type Prompt struct {
 
 // Settings 应用设置
 type Settings struct {
-	Mode string `json:"mode"` // fill = 仅填入 | send = 直接发送
+	Paste string `json:"paste,omitempty"`
+	Mode  string `json:"mode"` // fill = 仅填入 | send = 直接发送
 }
 
 // Store 负责配置的持久化（JSON 文件，自动保存）

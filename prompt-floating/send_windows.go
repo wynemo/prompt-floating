@@ -4,8 +4,10 @@ package main
 
 import (
 	"errors"
+	"sync/atomic"
 	"syscall"
 	"time"
+	"unsafe"
 
 	"github.com/egoist/mygo"
 )
@@ -16,7 +18,7 @@ var (
 	procSetFg       = user32.NewProc("SetForegroundWindow")
 	procForeground  = user32.NewProc("GetForegroundWindow")
 	procShowWindow  = user32.NewProc("ShowWindow")
-	procKeybdEvent  = user32.NewProc("keybd_event")
+	procSendInput   = user32.NewProc("SendInput")
 	procGetAncestor = user32.NewProc("GetAncestor")
 )
 
@@ -24,11 +26,16 @@ var (
 const gaRoot = 2
 
 const (
-	vkControl = 0x11
-	vkV       = 0x56
-	vkReturn  = 0x0D
-	keyup     = 0x02
-	swRestore = 9
+	vkControl    = 0x11
+	vkV          = 0x56
+	vkReturn     = 0x0D
+	vkShift      = 0x10
+	vkInsert     = 0x2D
+	extendedFlag = 1
+	swRestore    = 9
+
+	inputKeyboard = 1
+	keyupFlag     = 0x0002
 )
 
 // topLevel 返回 hwnd 所属的顶层窗口，自身不是顶层窗口时向上找
@@ -46,7 +53,7 @@ func topLevel(hwnd uintptr) uintptr {
 //
 // 点击本程序的窗口会把它变成前台，此时再去查 GetForegroundWindow 只会
 // 拿到自己，所以真正的目标必须在失去焦点前就记住。
-var lastForeground uintptr
+var lastForeground atomic.Uintptr
 
 // watchForeground 跟踪前台窗口的变化，把不是本程序的那些记进
 // lastForeground。应当先于任何点击调用：本程序有焦点时它什么也不做。
@@ -56,7 +63,7 @@ func watchForeground(self uintptr) {
 		for {
 			if fg, _, _ := procForeground.Call(); fg != 0 {
 				if top := topLevel(fg); top != 0 && top != self {
-					lastForeground = top
+					lastForeground.Store(top)
 				}
 			}
 			time.Sleep(120 * time.Millisecond)
@@ -69,40 +76,58 @@ func watchForeground(self uintptr) {
 // self 是本程序自己的窗口，避免把提示词发回自己。
 func findAgentWindow(self uintptr) (uintptr, error) {
 	self = topLevel(self)
-	if fg := lastForeground; fg != 0 && topLevel(fg) != self {
+	if fg := lastForeground.Load(); fg != 0 && topLevel(fg) != self {
 		return fg, nil
 	}
 	return 0, errors.New("还没有可用的目标窗口：先切到要发送过去的窗口再回来")
 }
 
-// pressPaste 激活目标窗口并粘贴
-func pressPaste(hwnd uintptr) {
-	// 面板窗口不抢焦点，前台窗口本来就是要粘贴的那个；只在确实不是它
-	// 时才去抢一次焦点，避免多余的窗口切换闪烁
-	if fg, _, _ := procForeground.Call(); topLevel(fg) != hwnd {
-		procSetFg.Call(hwnd)
-		time.Sleep(150 * time.Millisecond)
+func pasteKeys(shortcut string) (string, []keyInput) {
+	method := "Shift+Insert"
+	mod, key, flags := uint16(vkShift), uint16(vkInsert), uint32(extendedFlag)
+	if shortcut == "ctrl-v" {
+		method = "Ctrl+V"
+		mod, key, flags = vkControl, vkV, 0
 	}
-	procKeybdEvent.Call(vkControl, 0, 0, 0)
-	time.Sleep(30 * time.Millisecond)
-	procKeybdEvent.Call(vkV, 0, 0, 0)
-	time.Sleep(30 * time.Millisecond)
-	procKeybdEvent.Call(vkV, 0, keyup, 0)
-	procKeybdEvent.Call(vkControl, 0, keyup, 0)
+	return method, []keyInput{
+		{typ: inputKeyboard, vk: mod},
+		{typ: inputKeyboard, vk: key, flags: flags},
+		{typ: inputKeyboard, vk: key, flags: flags | keyupFlag},
+		{typ: inputKeyboard, vk: mod, flags: keyupFlag},
+	}
+}
+
+// INPUT 的联合体按指针对齐，最大成员 MOUSEINPUT 比 KEYBDINPUT 多 8 字节。
+type keyInput struct {
+	typ         uint32
+	_           [0]uintptr
+	vk, scan    uint16
+	flags, time uint32
+	extra       uintptr
+	_           [8]byte
+}
+
+func keys(evs ...keyInput) error {
+	n, _, _ := procSendInput.Call(uintptr(len(evs)), uintptr(unsafe.Pointer(&evs[0])), unsafe.Sizeof(evs[0]))
+	if n != uintptr(len(evs)) {
+		return errors.New("系统未能完整发送按键，请检查目标窗口权限")
+	}
+	return nil
 }
 
 // pressEnter 向前台窗口发送回车
-func pressEnter() {
-	procKeybdEvent.Call(vkReturn, 0, 0, 0)
-	time.Sleep(30 * time.Millisecond)
-	procKeybdEvent.Call(vkReturn, 0, keyup, 0)
+func pressEnter() error {
+	return keys(
+		keyInput{typ: inputKeyboard, vk: vkReturn},
+		keyInput{typ: inputKeyboard, vk: vkReturn, flags: keyupFlag},
+	)
 }
 
 // sendToAgent 把内容投递到目标窗口
-func sendToAgent(content, mode string, self uintptr) error {
+func sendToAgent(content string, st Settings, self uintptr) (string, error) {
 	hwnd, err := findAgentWindow(self)
 	if err != nil {
-		return err
+		return "", err
 	}
 
 	// 目标最小化时先还原
@@ -113,11 +138,23 @@ func sendToAgent(content, mode string, self uintptr) error {
 
 	// 写入剪贴板 → 激活目标窗口 → 粘贴
 	mygo.Clipboard.WriteText(content)
-	pressPaste(hwnd)
-
-	if mode == "send" {
-		time.Sleep(100 * time.Millisecond)
-		pressEnter()
+	if fg, _, _ := procForeground.Call(); topLevel(fg) != hwnd {
+		procSetFg.Call(hwnd)
+		time.Sleep(150 * time.Millisecond)
 	}
-	return nil
+	method, events := pasteKeys(st.Paste)
+	if fg, _, _ := procForeground.Call(); topLevel(fg) != hwnd {
+		return "", errors.New("目标窗口未获得焦点")
+	}
+	if err := keys(events...); err != nil {
+		return "", err
+	}
+	if st.Mode == "send" {
+		time.Sleep(100 * time.Millisecond)
+		if fg, _, _ := procForeground.Call(); topLevel(fg) != hwnd {
+			return "", errors.New("目标窗口已切换，未发送回车")
+		}
+		return method, pressEnter()
+	}
+	return method, nil
 }

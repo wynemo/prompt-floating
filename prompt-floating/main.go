@@ -29,6 +29,7 @@ type App struct {
 	content      *ui.Signal[string]
 	status       *ui.Signal[string]
 	// 设置项：mode 是 Segmented 的下标，0 = 仅填入，1 = 直接发送
+	paste    *ui.Signal[int]
 	mode     *ui.Signal[int]
 	settings *ui.Signal[string]
 }
@@ -44,6 +45,7 @@ func main() {
 		icon:         ui.NewSignal(""),
 		content:      ui.NewSignal(""),
 		status:       ui.NewSignal(""),
+		paste:        ui.NewSignal(pasteIndex(st.Paste)),
 		mode:         ui.NewSignal(modeIndex(st.Mode)),
 		settings:     ui.NewSignal(""),
 	}
@@ -123,6 +125,8 @@ func (a *App) view() {
 			ui.Text("设置").Style(s.FontWeight(s.Bold))
 			ui.Text("发送方式").Style(s.FontSize(12))
 			ui.Segmented(a.mode, "仅填入输入框", "直接发送").FillEqually()
+			ui.Text("粘贴快捷键").Style(s.FontSize(12))
+			ui.Segmented(a.paste, "Shift+Insert", "Ctrl+V").FillEqually()
 			ui.Text("发送给点击本窗口之前所在的那个窗口").Style(s.FontSize(12))
 			ui.Text(a.settings).Style(s.FontSize(12))
 			ui.Row().Children(func() {
@@ -168,7 +172,8 @@ func (a *App) openSettings() {
 
 func (a *App) saveSettings() {
 	st := Settings{
-		Mode: modeValue(a.mode.Get()),
+		Paste: pasteOptions[a.paste.Get()],
+		Mode:  modeValue(a.mode.Get()),
 	}
 	if err := store.SaveSettings(st); err != nil {
 		a.settings.Set("保存失败：" + err.Error())
@@ -185,13 +190,17 @@ func (a *App) send(p Prompt) {
 	if win != nil {
 		self = win.NativeHandle()
 	}
-	err := sendToAgent(p.Content, st.Mode, self)
+	method, err := sendToAgent(p.Content, st, self)
 	if err != nil {
 		a.status.Set("✗ " + err.Error())
 		ctx.Toast("发送失败：" + err.Error())
 		return
 	}
-	a.status.Set("✓ 已发送 " + p.Name)
+	action := "仅填入"
+	if st.Mode == "send" {
+		action = "含回车"
+	}
+	a.status.Set(method + " · " + action + " · " + p.Name)
 }
 
 func (a *App) del(id string) {
@@ -248,4 +257,15 @@ func modeValue(i int) string {
 
 func newID() string {
 	return fmt.Sprintf("p%d", time.Now().UnixNano())
+}
+
+var pasteOptions = [...]string{"shift-insert", "ctrl-v"}
+
+func pasteIndex(value string) int {
+	for i, v := range pasteOptions {
+		if v == value {
+			return i
+		}
+	}
+	return 0
 }
