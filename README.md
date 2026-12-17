@@ -33,6 +33,12 @@ build.bat
 
 产出 `prompt-floating.exe`。构建时带 `-H=windowsgui`，所以双击运行不会弹出控制台窗口。
 
+## GitHub Actions
+
+推送到 `main`、提交 PR 或手动运行 CI 时，工作流会检查格式、依赖和工作流语法，在 Windows 上运行静态检查和竞态测试，并构建 x64（amd64）和 ARM64 两个 EXE。可在运行页面下载 `windows` 构件，保留 14 天。
+
+手动运行 Release 只生成构件。推送 `v1.0.0` 这样的标签会在 CI 通过后发布 GitHub Release，附带两个 EXE 和 `SHA256SUMS`。`v1.0.0-beta.1` 这样的标签会发布为预发布版本。
+
 ## 配置
 
 配置文件位于 `%APPDATA%\prompt-floating\config.json`，结构：
