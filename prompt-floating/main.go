@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
-	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -18,39 +17,31 @@ var win *mygo.Window
 
 // App 界面状态
 type App struct {
-	prompts *ui.Signal[[]Prompt]
+	prompts []Prompt
 	// open 控制新增/编辑对话框
-	open *ui.Signal[bool]
+	open bool
 	// editing 是被编辑条目的 ID，"" 表示新增
-	editing *ui.Signal[string]
+	editing string
 	// settingsOpen 控制设置对话框
-	settingsOpen *ui.Signal[bool]
-	name         *ui.Signal[string]
-	icon         *ui.Signal[string]
-	content      *ui.Signal[string]
-	status       *ui.Signal[string]
+	settingsOpen bool
+	name         string
+	icon         string
+	content      string
+	status       string
 	// 设置项：mode 是 Segmented 的下标，0 = 仅填入，1 = 直接发送
-	paste    *ui.Signal[int]
-	delay    *ui.Signal[string]
-	mode     *ui.Signal[int]
-	settings *ui.Signal[string]
+	paste    int
+	delay    string
+	mode     int
+	settings string
 }
 
 func main() {
 	st := store.LoadSettings()
 	a := &App{
-		prompts:      ui.NewSignalFunc(store.LoadPrompts(), slices.Equal[[]Prompt]),
-		open:         ui.NewSignal(false),
-		editing:      ui.NewSignal(""),
-		settingsOpen: ui.NewSignal(false),
-		name:         ui.NewSignal(""),
-		icon:         ui.NewSignal(""),
-		content:      ui.NewSignal(""),
-		status:       ui.NewSignal(""),
-		paste:        ui.NewSignal(pasteIndex(st.Paste)),
-		delay:        ui.NewSignal(strconv.Itoa(st.EnterDelayMs)),
-		mode:         ui.NewSignal(modeIndex(st.Mode)),
-		settings:     ui.NewSignal(""),
+		prompts: store.LoadPrompts(),
+		paste:   pasteIndex(st.Paste),
+		delay:   strconv.Itoa(st.EnterDelayMs),
+		mode:    modeIndex(st.Mode),
 	}
 	mygo.App.WhenReady(func() {
 		win = mygo.NewWindow(mygo.WindowOptions{
@@ -73,132 +64,154 @@ func main() {
 	}
 }
 
-func (a *App) view() {
-	ui.Column().Children(func() {
-		ui.Row().Children(func() {
-			ui.Text("提示词").Style(s.FontSize(15), s.FontWeight(s.Bold))
-			ui.Row().Style(s.Grow(1))
-			ui.Button("添加").OnClick(a.addNew)
-			ui.Button("设置").OnClick(a.openSettings)
-			ui.Button("关闭").OnClick(func() { mygo.App.Quit() })
-		}).Style(s.Padding(8), s.Gap(6))
+func (a *App) view(c *ui.Context) {
+	ui.Column(c).Children(func() {
+		ui.Row(c).Children(func() {
+			ui.Text(c, "提示词").FontSize(15).Bold()
+			ui.Row(c).Grow(1)
+			if ui.Button(c, "添加").Clicked() {
+				a.addNew()
+			}
+			if ui.Button(c, "设置").Clicked() {
+				a.openSettings()
+			}
+			if ui.Button(c, "关闭").Clicked() {
+				mygo.App.Quit()
+			}
+		}).Padding(8).Gap(6)
 
-		ui.Column().Children(func() {
-			ui.For(a.prompts, func(p Prompt) string { return p.ID }, func(p Prompt) {
-				ui.Row().Children(func() {
+		ui.Column(c).Children(func() {
+			for _, p := range a.prompts {
+				ui.Row(c).Children(func() {
 					label := p.Name
 					if p.Icon != "" {
 						label = p.Icon + " " + p.Name
 					}
-					ui.Button(label).OnClick(func() { a.send(p) })
-					ui.Row().Style(s.Grow(1))
-					ui.Button("改").OnClick(func() { a.edit(p) })
-					ui.Button("复制").OnClick(func() { a.duplicate(p) })
-					ui.Button("删").OnClick(func() { a.del(p.ID) })
-				}).Style(s.Padding(4), s.Gap(4))
-			})
-		}).Style(s.Gap(4))
+					if ui.Button(c, label).Clicked() {
+						a.send(c, p)
+					}
+					ui.Row(c).Grow(1)
+					if ui.Button(c, "改").Clicked() {
+						a.edit(p)
+					}
+					if ui.Button(c, "复制").Clicked() {
+						a.duplicate(p)
+					}
+					if ui.Button(c, "删").Clicked() {
+						a.del(p.ID)
+					}
+				}).Padding(4).Gap(4)
+			}
+		}).Gap(4)
 
-		ui.Row().Children(func() {
-			ui.Text(a.status).Style(s.FontSize(12))
-		}).Style(s.Padding(6))
-	}).Style(s.Padding(12), s.Gap(8))
+		ui.Row(c).Children(func() {
+			ui.Text(c, a.status).FontSize(12)
+		}).Padding(6)
+	}).Padding(12).Gap(8)
 
 	// 新增 / 编辑
-	ui.Dialog(a.open, func(panel ui.Element) {
-		ui.Column().Children(func() {
+	ui.Modal(c, &a.open, func() {
+		ui.Column(c).Children(func() {
 			title := "新增提示词"
-			if a.editing.Get() != "" {
+			if a.editing != "" {
 				title = "编辑提示词"
 			}
-			ui.Text(title).Style(s.FontWeight(s.Bold))
-			ui.TextInput(a.icon).Placeholder("图标（可选，贴一个 emoji）")
-			ui.TextInput(a.name).Placeholder("名称")
-			ui.TextArea(a.content).Placeholder("完整内容").Lines(3, 6)
-			ui.Row().Children(func() {
-				ui.Button("取消").OnClick(func() { a.open.Set(false) })
-				ui.Button("保存").OnClick(a.save)
-			}).Style(s.Gap(8))
-		}).Style(s.Padding(12), s.Gap(8))
+			ui.Text(c, title).Bold()
+			ui.TextInput(c, &a.icon).Placeholder("图标（可选，贴一个 emoji）")
+			ui.TextInput(c, &a.name).Placeholder("名称")
+			ui.TextArea(c, &a.content).Placeholder("完整内容").Lines(3, 6)
+			ui.Row(c).Children(func() {
+				if ui.Button(c, "取消").Clicked() {
+					a.open = false
+				}
+				if ui.Button(c, "保存").Clicked() {
+					a.save()
+				}
+			}).Gap(8)
+		}).Padding(12).Gap(8)
 	})
 
 	// 设置
-	ui.Dialog(a.settingsOpen, func(panel ui.Element) {
-		ui.Column().Children(func() {
-			ui.Text("设置").Style(s.FontWeight(s.Bold))
-			ui.Text("发送方式").Style(s.FontSize(12))
-			ui.Segmented(a.mode, "仅填入输入框", "直接发送").FillEqually()
-			ui.Text("粘贴快捷键").Style(s.FontSize(12))
-			ui.Segmented(a.paste, "Shift+Insert", "Ctrl+V").FillEqually()
-			ui.Text(fmt.Sprintf("直接发送时的回车延迟（毫秒，默认 %d）", defaultEnterDelayMs)).Style(s.FontSize(12))
-			ui.TextInput(a.delay).Placeholder("0 表示不等待")
-			ui.Text(a.settings).Style(s.FontSize(12))
-			ui.Row().Children(func() {
-				ui.Button("取消").OnClick(func() { a.settingsOpen.Set(false) })
-				ui.Button("保存").OnClick(a.saveSettings)
-			}).Style(s.Gap(8))
-		}).Style(s.Padding(12), s.Gap(8))
+	ui.Modal(c, &a.settingsOpen, func() {
+		ui.Column(c).Children(func() {
+			ui.Text(c, "设置").Bold()
+			ui.Text(c, "发送方式").FontSize(12)
+			ui.Segmented(c, &a.mode, "仅填入输入框", "直接发送").FillEqually()
+			ui.Text(c, "粘贴快捷键").FontSize(12)
+			ui.Segmented(c, &a.paste, "Shift+Insert", "Ctrl+V").FillEqually()
+			ui.Text(c, fmt.Sprintf("直接发送时的回车延迟（毫秒，默认 %d）", defaultEnterDelayMs)).FontSize(12)
+			ui.TextInput(c, &a.delay).Placeholder("0 表示不等待")
+			ui.Text(c, a.settings).FontSize(12)
+			ui.Row(c).Children(func() {
+				if ui.Button(c, "取消").Clicked() {
+					a.settingsOpen = false
+				}
+				if ui.Button(c, "保存").Clicked() {
+					a.saveSettings()
+				}
+			}).Gap(8)
+		}).Padding(12).Gap(8)
 	})
 }
 
 func (a *App) addNew() {
-	a.editing.Set("")
-	a.name.Set("")
-	a.icon.Set("")
-	a.content.Set("")
-	a.open.Set(true)
+	a.editing = ""
+	a.name = ""
+	a.icon = ""
+	a.content = ""
+	a.open = true
 }
 
 func (a *App) edit(p Prompt) {
-	a.editing.Set(p.ID)
-	a.name.Set(p.Name)
-	a.icon.Set(p.Icon)
-	a.content.Set(p.Content)
-	a.open.Set(true)
+	a.editing = p.ID
+	a.name = p.Name
+	a.icon = p.Icon
+	a.content = p.Content
+	a.open = true
 }
 
 func (a *App) duplicate(p Prompt) {
-	ps := append(slices.Clone(a.prompts.Get()), Prompt{
+	ps := append(slices.Clone(a.prompts), Prompt{
 		ID:      newID(),
 		Name:    p.Name + " 副本",
 		Icon:    p.Icon,
 		Content: p.Content,
 	})
-	a.prompts.Set(ps)
+	a.prompts = ps
 	_ = store.SavePrompts(ps)
-	a.status.Set("已复制 " + p.Name)
+	a.status = "已复制 " + p.Name
 }
 
 func (a *App) openSettings() {
 	st := store.LoadSettings()
-	a.delay.Set(strconv.Itoa(st.EnterDelayMs))
-	a.mode.Set(modeIndex(st.Mode))
-	a.paste.Set(pasteIndex(st.Paste))
-	a.settings.Set("")
-	a.settingsOpen.Set(true)
+	a.delay = strconv.Itoa(st.EnterDelayMs)
+	a.mode = modeIndex(st.Mode)
+	a.paste = pasteIndex(st.Paste)
+	a.settings = ""
+	a.settingsOpen = true
 }
 
 func (a *App) saveSettings() {
-	delay, err := strconv.Atoi(strings.TrimSpace(a.delay.Get()))
+	delay, err := strconv.Atoi(strings.TrimSpace(a.delay))
 	if err != nil || delay < 0 || delay > maxEnterDelayMs {
-		a.settings.Set(fmt.Sprintf("请输入 0 到 %d 之间的整数", maxEnterDelayMs))
+		a.settings = fmt.Sprintf("请输入 0 到 %d 之间的整数", maxEnterDelayMs)
 		return
 	}
 	st := Settings{
 		EnterDelayMs: delay,
-		Paste:        pasteOptions[a.paste.Get()],
-		Mode:         modeValue(a.mode.Get()),
+		Paste:        pasteOptions[a.paste],
+		Mode:         modeValue(a.mode),
 	}
 	if err := store.SaveSettings(st); err != nil {
-		a.settings.Set("保存失败：" + err.Error())
+		a.settings = "保存失败：" + err.Error()
 		return
 	}
-	a.settingsOpen.Set(false)
-	a.status.Set("✓ 设置已保存")
+	a.settingsOpen = false
+	a.status = "✓ 设置已保存"
 }
 
-func (a *App) send(p Prompt) {
-	ctx := ui.Current()
+func (a *App) send(ctx *ui.Context, p Prompt) {
+
 	st := store.LoadSettings()
 	var self uintptr
 	if win != nil {
@@ -206,7 +219,7 @@ func (a *App) send(p Prompt) {
 	}
 	method, err := sendToAgent(p.Content, st, self)
 	if err != nil {
-		a.status.Set("✗ " + err.Error())
+		a.status = "✗ " + err.Error()
 		ctx.Toast("发送失败：" + err.Error())
 		return
 	}
@@ -214,29 +227,29 @@ func (a *App) send(p Prompt) {
 	if st.Mode == "send" {
 		action = "含回车"
 	}
-	a.status.Set(method + " · " + action + " · " + p.Name)
+	a.status = method + " · " + action + " · " + p.Name
 }
 
 func (a *App) del(id string) {
-	ps := a.prompts.Get()
+	ps := a.prompts
 	for i, p := range ps {
 		if p.ID == id {
-			a.prompts.Set(append(slices.Clone(ps[:i]), ps[i+1:]...))
-			_ = store.SavePrompts(a.prompts.Get())
+			a.prompts = append(slices.Clone(ps[:i]), ps[i+1:]...)
+			_ = store.SavePrompts(a.prompts)
 			return
 		}
 	}
 }
 
 func (a *App) save() {
-	name := strings.TrimSpace(a.name.Get())
-	content := strings.TrimSpace(a.content.Get())
+	name := strings.TrimSpace(a.name)
+	content := strings.TrimSpace(a.content)
 	if name == "" || content == "" {
 		return
 	}
-	icon := strings.TrimSpace(a.icon.Get())
-	ps := slices.Clone(a.prompts.Get())
-	if id := a.editing.Get(); id != "" {
+	icon := strings.TrimSpace(a.icon)
+	ps := slices.Clone(a.prompts)
+	if id := a.editing; id != "" {
 		for i, p := range ps {
 			if p.ID == id {
 				ps[i] = Prompt{ID: id, Name: name, Icon: icon, Content: content}
@@ -246,13 +259,13 @@ func (a *App) save() {
 	} else {
 		ps = append(ps, Prompt{ID: newID(), Name: name, Icon: icon, Content: content})
 	}
-	a.prompts.Set(ps)
+	a.prompts = ps
 	_ = store.SavePrompts(ps)
-	a.open.Set(false)
-	a.editing.Set("")
-	a.name.Set("")
-	a.icon.Set("")
-	a.content.Set("")
+	a.open = false
+	a.editing = ""
+	a.name = ""
+	a.icon = ""
+	a.content = ""
 }
 
 func modeIndex(mode string) int {
